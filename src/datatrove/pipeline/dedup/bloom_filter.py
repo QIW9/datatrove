@@ -144,7 +144,7 @@ class SingleBloomFilter(PipelineStep):
     def get_indexes(self, shingles: np.ndarray) -> list[list[int]]:
         """Get indexes for the shingles with the k hashing functions"""
         a, b = self.parameters
-        phv = np.bitwise_and((shingles * a + b) % _mersenne_prime, self.config.m_bytes)
+        phv = ((shingles * a + b) % _mersenne_prime) % self.config.m
         return phv.tolist()
 
     def update_bf(self, indexes: list[int]):

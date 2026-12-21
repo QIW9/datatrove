@@ -2,8 +2,11 @@ import shutil
 import tempfile
 import unittest
 
+import numpy as np
+
 from datatrove.data import Document
 from datatrove.pipeline.dedup.bloom_filter import BloomFilterConfig, SingleBloomFilter
+from datatrove.utils.hashing import HashConfig
 from tests.utils import use_hash_configs
 
 
@@ -92,18 +95,23 @@ class BloomFilter(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp_dir)
 
     @use_hash_configs(precision=[32])
-    def test_sd(self, hash_config):
-        bloom_filter = SingleBloomFilter(
-            output_folder=self.tmp_dir,
-            config=BloomFilterConfig(m_bytes=2**10 - 1, k=7, expected_elements=866, hash_config=hash_config),
-        )
+    def test_sd(self, hash_config: HashConfig) -> None:
+        """Keep the same unique documents at and around a power-of-two byte capacity."""
+        for size in (1023, 1024, 1025):
+            with self.subTest(m_bytes=size):
+                config = BloomFilterConfig(m_bytes=size, k=7, expected_elements=866, hash_config=hash_config)
+                bloom_filter = SingleBloomFilter(output_folder=self.tmp_dir, config=config)
+                self.assertEqual([bloom_filter.step(doc) for doc in DOCS], TARGETS)
 
-        for doc_idx, doc in enumerate(DOCS):
-            is_unique = bloom_filter.step(doc)
-            self.assertEqual(is_unique, TARGETS[doc_idx])
-
-        # # Uncomment to debug:
-        # fp = get_false_positive_prob(bloom_filter.m_bytes, n=bloom_filter.total_shingles, k=bloom_filter.k)
-        # print(f"False probability = {fp:.3}")
-        # print(f"Optimal K given total shingles = {get_optimal_k(bloom_filter.m_bytes, bloom_filter.total_shingles)}")
-        # print(f"{bloom_filter.total_shingles=}")
+    def test_indexes_use_all_bits(self) -> None:
+        """An identity permutation must visit every bit before wrapping around."""
+        for size in (2, 3):
+            with self.subTest(m_bytes=size):
+                bloom_filter = SingleBloomFilter(self.tmp_dir, BloomFilterConfig(m_bytes=size, k=1))
+                a, b = bloom_filter.parameters
+                a.fill(1)
+                b.fill(0)
+                bit_count = size * 8
+                shingles = np.arange(bit_count + 1, dtype=np.uint64).reshape(-1, 1)
+                indexes = bloom_filter.get_indexes(shingles)
+                self.assertEqual(indexes, [[i] for i in range(bit_count)] + [[0]])
